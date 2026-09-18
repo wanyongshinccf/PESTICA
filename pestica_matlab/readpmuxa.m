@@ -1,9 +1,9 @@
 function [fext,fcard,fresp] = readpmuxa(pmufileprefix,TR)
 
 % test purpose
-extfn='Style_EXT1_myPhysio.txt';
-cardfn='Style_PULS_myPhysio.txt';
-respfn='Style_RESP_myPhysio.txt';
+% extfn='Style_EXT1_myPhysio.txt';
+% cardfn='Style_PULS_myPhysio.txt';
+% respfn='Style_RESP_myPhysio.txt';
 
 [filepath, pname, ext] = fileparts([pmufileprefix '.xml']);   
 extfn  = [filepath '/Style_EXT1_' pname '.txt' ];
@@ -34,17 +34,17 @@ tdim = length(find(diff(sig_ext)== -1));
 % SR_resp = 1000/(resp(2,1)-resp(1,1)); % 125Hz
 SR_ext = 400; tp_ext=2.5;
 SR_card = 200;tp_card=5;
-SR_resp = 50; tp_resp=40;
+SR_resp = 50; tp_resp=20;
 
 % tp_starts, tp_ends
 tp_starts = ttable_ext(1);
 tp_ends  = tp_starts + 1000*TR*tdim/tp_ext -1;
 
-ttable_ext_ext  = tp_starts:tp_ends-1*tp_ext;
-ttable_card_ext = tp_starts:tp_card/tp_ext:tp_ends-1*tp_card;
-ttable_resp_ext = tp_starts:tp_resp/tp_ext:tp_ends-1*tp_resp;
+ttable_ext_ext  = tp_starts:tp_ends;
+ttable_card_ext = tp_starts:tp_card/tp_ext:tp_ends;
+ttable_resp_ext = tp_starts:tp_resp/tp_ext:tp_ends;
 
-sig_ext_ext = sig_ext(find(ttable_card==tp_starts):end);
+sig_ext_ext = sig_ext(find(ttable_ext==tp_starts):end);
 sig_ext_ext(length(sig_ext_ext)+1:length(ttable_ext_ext))=0;
 
 sig_card_ext = sig_card(find(ttable_card==tp_starts):end);

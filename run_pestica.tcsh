@@ -6,6 +6,11 @@ set version   = "1.0"; set rev_dat = "Oct 31, 2024"
 # Project to switch matlab to AFNI and python (W.S)
 set version   = "2.0"; set rev_dat = "Dec 17, 2024"
 # debugging, absolute path of input/output
+set version   = "3.0"; set rev_dat = "Sept 18, 2026"
+# prefix is an optional. 1D file will be generated.
+# -do_clean is not option anymore. 
+# deleting the intermediate file is default
+# if you like to keep them, use "-keep_all"
 
 #
 # ----------------------------------------------------------------
@@ -37,7 +42,7 @@ set regflag     = "AFNI"    # MATLAB or AFNI
 set phycor      = "PESTICA" # PESTICA or PMU (not quite good naming though...)
 set qaflag      = "MATLAB"  # MATLAB or PYTHON
 
-set DO_CLEAN     = 0                       # default: keep working dir
+set DO_CLEAN    = 1         # default: deleting the intermediate files ub a working dir
 
 set histfile = log_pestica.txt
 set do_echo  = ""
@@ -74,7 +79,7 @@ while ( $ac <= $#argv )
         if ( $ac >= $#argv ) goto FAIL_MISSING_ARG
         @ ac += 1
         # set epi = "$argv[$ac]"
-        set epi = `realpath "$argv[$ac]"`
+        set epi = `realpath "$argv[$ac]" --no-symlinks`
 
     else if ( "$argv[$ac]" == "-prefix" ) then
         if ( $ac >= $#argv ) goto FAIL_MISSING_ARG
@@ -104,7 +109,7 @@ while ( $ac <= $#argv )
     else if ( "$argv[$ac]" == "-pmu" ) then
         if ( $ac >= $#argv ) goto FAIL_MISSING_ARG
         @ ac += 1
-        set physiofile = `realpath "$argv[$ac]"`
+        set physiofile = "$argv[$ac]"
         set phycor = "PMU"
 
     # below, checked that only allowed keyword is used
@@ -129,8 +134,8 @@ while ( $ac <= $#argv )
             goto BAD_EXIT
         endif
 
-    else if ( "$argv[$ac]" == "-do_clean" ) then
-        set DO_CLEAN     = 1
+    else if ( "$argv[$ac]" == "-keep_all" ) then
+        set DO_CLEAN     = 0
         
     else if ( "$argv[$ac]" == "-auto" ) then
         set batchflag     = 1
@@ -156,6 +161,11 @@ setenv MATLAB_PESTICA_DIR   $PESTICA_DIR/pestica_matlab
 setenv MATLAB_EEG_DIR       $PESTICA_DIR/eeglab
 setenv MATLAB_AFNI_DIR      $PESTICA_DIR/afni_matlab
 
+if ( "${prefix}" == "" ) then
+    echo "** Warning: Physiologic noise corrected outputme IS NOT generated. " |& tee -a $odir/${histfile}
+    set odir = `dirname $epi `
+endif
+
 # initialize a log file
 echo "" >> $odir/$histfile
 echo $fullcommand $fullcommandlines >> $odir/$histfile
@@ -173,15 +183,6 @@ if ( ${status} ) then
 else
     set aa   = `which afni`
     set adir = $aa:h
-endif
-
-# ----- output prefix/odir/wdir
-
-echo "++ Work on output naming"
-
-if ( "${prefix}" == "" ) then
-    echo "** ERROR: need to provide output name with '-prefix ..'" |& tee -a $odir/${histfile}
-    goto BAD_EXIT
 endif
 
 # check output directory, use input one if nothing given
@@ -346,11 +347,25 @@ else if ( "$tfile" != "")  then
   cp $tfile ${owdir}/tshiftfile.1D
 endif
 
+# if pmu is given with an extension
+if ( $phycor == "PMU") then
+    echo $physiofile $physiofile:r
+    if ( -f $physiofile ) then
+        set physiofile = $physiofile:r
+    endif
+    cp ${physiofile}.* ${owdir}/
+    set physiofilename = `basename $physiofile`
+    set physiofile = ${owdir}/${physiofilename}
+
+endif
+
+
 # =======================================================================
 # =========================== ** Main work ** ===========================
 
 # move to wdir to do work
 cd "${owdir}"
+
 
 # polynomial detrending matrix, will be used for RETROICOR or PESTICA
 3dDeconvolve                \
@@ -371,7 +386,6 @@ cd "${owdir}"
 if ( $phycor == "PMU" ) then
     # RETROICOR starts
     # set physiofile = "../$physiofile"
-    set physiofile = $physiofile:r # .log or .ext
     echo "Running RETROICOR (PMU) Stage 1: Reading PMU files & generating slicewise 1d files " |& tee -a $odir/${histfile}
     
     # read pmu data and saved it as RetroTS.PMU.slibase.1D
@@ -464,6 +478,7 @@ set resp1d = RetroTS.$phycor.resp.slibase.1D
 
 # statistical
 # 1) polort deternding only - will be compared to full model
+echo "++ Regress out with detrending"
 run_regout_nuisance.tcsh            \
     -dset_epi   epi_00+orig         \
     -dset_mask  epi_base_mask+orig  \
@@ -472,6 +487,7 @@ run_regout_nuisance.tcsh            \
     -prefix     errts.polort        |& tee -a $odir/${histfile}
 
 # 2) polort + cardiac model - will be compared to full model
+echo "++ Regress out with cardiac regressors"
 run_regout_nuisance.tcsh            \
     -dset_epi   epi_00+orig         \
     -dset_mask  epi_base_mask+orig  \
@@ -481,6 +497,7 @@ run_regout_nuisance.tcsh            \
     -prefix     errts.cardonly      |& tee -a $odir/${histfile}
 
 # 3) polort + respiratory model - will be compared to a full model
+echo "++ Regress out with respiratory regressors"
 run_regout_nuisance.tcsh            \
     -dset_epi   epi_00+orig         \
     -dset_mask  epi_base_mask+orig  \
@@ -490,6 +507,7 @@ run_regout_nuisance.tcsh            \
     -prefix     errts.responly      |& tee -a $odir/${histfile}
 
 # 4) full model
+echo "++ Regress out with cardiac & respiratory regressors"
 run_regout_nuisance.tcsh            \
     -dset_epi   epi_00+orig         \
     -dset_mask  epi_base_mask+orig  \
@@ -499,6 +517,7 @@ run_regout_nuisance.tcsh            \
     -prefix     errts.${phycor}     |& tee -a $odir/${histfile}
 
 # inject the tissue contrast back
+echo "++ Adding tissue contrast "
 3dTstat -mean -prefix rm.mean epi_00+orig -overwrite
 3dcalc                                      \
     -a      errts.${phycor}+orig            \
@@ -511,6 +530,7 @@ run_regout_nuisance.tcsh            \
 \rm -f rm.mean+orig.*
 
 # find degree of freedom of each model
+echo "++ Calculating the significance of fitting"
 set zdim    = `3dinfo -nk epi_00+orig`
 set cdims   = `1d_tool.py -infile $card1d        -show_rows_cols -verb 0`
 set rdims   = `1d_tool.py -infile $resp1d        -show_rows_cols -verb 0`
@@ -543,6 +563,7 @@ set npolort = `echo $ddims[2]`
 
         
 # 1) F map of respiratory model
+echo "++ generating Fmap"
 3dcalc                                                  \
     -a      rss.cardonly+orig                           \
     -b      rss.physiocor+orig                          \
@@ -642,7 +663,7 @@ if ( -f $iname+orig.HEAD ) then
         -thr_olay_p2stat 0.01       \
         -thr_olay_pside 2sided      \
         -set_xhairs OFF             \
-        -montx 3 -monty 3           \
+        -montx $mont -monty $mont   \
         -montgap 2                  \
         -set_subbricks -1 2 2       \
         -prefix __tmp_card          \
@@ -656,25 +677,32 @@ endif
 
 
 # copy the final result
-echo "++ Saving physiologic noise corrected EPI dataset is saved with $prefix " |& tee -a $odir/$histfile
-3dcalc                                          \
-    -a      "${owdir}"/epi_00_${phycor}+orig    \
-    -expr   'a'                                 \
-    -prefix "${odir}/${oname}"                  \
-    -overwrite 		
+if ( "${prefix}" == "" ) then
+	echo "SKIP: Saving physiologic noise corrected EPI dataset. " |& tee -a $odir/$histfile
+	
+else
+	echo "++ Saving physiologic noise corrected EPI dataset is saved with $prefix " |& tee -a $odir/$histfile
+	3dcalc                                          \
+    	-a      "${owdir}"/epi_00_${phycor}+orig    \
+	    -expr   'a'                                 \
+    	-prefix "${odir}/${oname}"                  \
+ 	    -overwrite 		
 
-echo "++ However, you might not need a $prefix file but $owdir/RetroTS.*.slibase.1D "   |& tee -a $odir/$histfile								
-echo "++ Physio nuisance regressors are recommended to be removd "                      |& tee -a $odir/$histfile		
-echo "++ with motion nuisance regressors AFTER motion correction "                      |& tee -a $odir/$histfile
-echo "++ Check run_slomoco/volmoco.tcsh in PESTICA/SLOMOCO package "                    |& tee -a $odir/$histfile	
+	echo "++ However, you might not need a $prefix file but $owdir/RetroTS.*.slibase.1D "   |& tee -a $odir/$histfile								
+	echo "++ Physio nuisance regressors are recommended to be removd "                      |& tee -a $odir/$histfile		
+	echo "++ with motion nuisance regressors AFTER motion correction "                      |& tee -a $odir/$histfile
+	echo "++ Check run_slomoco/volmoco.tcsh in PESTICA/SLOMOCO package "                    |& tee -a $odir/$histfile	
+endif
+
+# deleting the original input file
+\rm -f 	"${owdir}"/epi_00+orig.* 		    \
 
 if ( $DO_CLEAN == 1 ) then
     echo "++ Removing the large size of temporary files in working dir: '$owdir"        |& tee -a $odir/$histfile
     echo "++ DO NOT DELETE working directory. "                                         |& tee -a $odir/$histfile
     echo "++ Generated physio nuisance regressors are used with motion nuisance. "      |& tee -a $odir/$histfile
     
-  	\rm -f 	"${owdir}"/epi_00+orig.* 		    \
-  			"${owdir}"/epi_00_${phycor}+orig.* 	\
+  	\rm -f 	"${owdir}"/epi_00_${phycor}+orig.* 	\
             "${owdir}"/rss.*+orig.*             \
             "${owdir}"/errts.${phycor}+orig.*
     
@@ -705,15 +733,16 @@ Required options:
                        [0 0.4 0.8 0.2 0.6]
     or 
     -jsonfile jsonfile  = json file from dicom2nii(x) is given
-    -prefix output      = output filename
+
  
 Optional:
+    -prefix output      = output filename
     -dset_mask  input	= skull stripped mask or brain tissue image
     -pmu        input   = pmu file name for RETROICOR (NOT PESTICA), e.g. *.ext or *.log  
     -workdir directory  = intermediate output data will be generated in the defined directory.
     -auto               = batch mode. Auto selection of the estimated cardiac and respiratory
                           frequency band filtering.
-    -do_clean           = this option will delete the large size of files in working directory 
+    -keep_all           = this option will keep the large size of intermediate files in a working directory 
 
 EOF
 
