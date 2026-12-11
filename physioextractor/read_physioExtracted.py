@@ -9,12 +9,14 @@ Options:
     -card  path to the PULS (cardiac) file
     -resp  path to the RESP (respiration) file
     -TR    repetition time in seconds
+    -dir   optional output directory
     -out   optional output text file (columns: ext, card, resp)
 """
 import argparse
 
 import numpy as np
 from scipy.interpolate import PchipInterpolator
+from pathlib import Path
 
 
 def _read_two_column_file(filename):
@@ -74,8 +76,8 @@ def read_physioExtracted(fnext, fnresp, fncard, TR, DS=50):
 
     # Relative time tables
     ext_time_rel = (ext_time - ext_time[0]) / SR_ext
-    card_time_rel = (card_time - ext_time[0]) / SR_card
-    resp_time_rel = (resp_time - ext_time[0]) / SR_resp
+    card_time_rel = (card_time - ext_time[0]) / SR_ext
+    resp_time_rel = (resp_time - ext_time[0]) / SR_ext
 
     # Resample at DS Hz
     step = SR_ext / DS
@@ -100,16 +102,22 @@ def main():
     parser.add_argument("-card", required=True, help="PULS (cardiac) file")
     parser.add_argument("-resp", required=True, help="RESP (respiration) file")
     parser.add_argument("-TR", required=True, type=float, help="TR in seconds")
+    parser.add_argument("-dir", default=None, help="optional output directory")
     parser.add_argument("-out", default=None, help="optional output text file")
     args = parser.parse_args()
 
     fext, fcard, fresp = read_physioExtracted(args.ext, args.resp, args.card, args.TR)
-    print(f"fext: {fext.shape}, fcard: {fcard.shape}, fresp: {fresp.shape}")
+    
+    if getattr(args, "dir", None):
+        odir = Path(args.dir)
+        odir.mkdir(parents=True, exist_ok=True)
+    else: 
+        odir = Path(".")
 
     if args.out:
         for suffix, signal in (("ext", fext), ("card", fcard), ("resp", fresp)):
-            fname = f"{args.out}_{suffix}.txt"
-            np.savetxt(fname, signal, fmt="%.6f")
+            fname = f"{odir}/{args.out}_{suffix}.txt"
+            np.savetxt(fname, signal, fmt="%d")
             print(f"Saved {fname}")
 
 

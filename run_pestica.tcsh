@@ -11,6 +11,8 @@ set version   = "3.0"; set rev_dat = "Sept 18, 2026"
 # -do_clean is not option anymore. 
 # deleting the intermediate file is default
 # if you like to keep them, use "-keep_all"
+# add -pmudcm option
+set version   = "4.0"; set rev_dat = "Dec 11, 2026"
 
 #
 # ----------------------------------------------------------------
@@ -112,6 +114,12 @@ while ( $ac <= $#argv )
         set physiofile = "$argv[$ac]"
         set phycor = "PMU"
 
+    else if ( "$argv[$ac]" == "-pmudcm" ) then
+        if ( $ac >= $#argv ) goto FAIL_MISSING_ARG
+        @ ac += 1
+        set physiodcm = "$argv[$ac]"
+        set phycor = "PMUDCM"
+
     # below, checked that only allowed keyword is used
     else if ( "$argv[$ac]" == "-dset_unsat_epi" ) then
         if ( $ac >= $#argv ) goto FAIL_MISSING_ARG
@@ -160,6 +168,8 @@ setenv PESTICA_DIR          `dirname "${fullcommand}"`
 setenv MATLAB_PESTICA_DIR   $PESTICA_DIR/pestica_matlab
 setenv MATLAB_EEG_DIR       $PESTICA_DIR/eeglab
 setenv MATLAB_AFNI_DIR      $PESTICA_DIR/afni_matlab
+setenv PMUEXTRACTOR_DIR     $PESTICA_DIR/physioextractor
+setenv PMUSTYLE_DIR         $PMUEXTRACTOR_DIR/physio_styles
 
 if ( "${prefix}" == "" ) then
     echo "** Warning: Physiologic noise corrected outputme IS NOT generated. " |& tee -a $odir/${histfile}
@@ -250,53 +260,15 @@ else
         -expr 'a'                 	\
         -prefix "${owdir}/epi_00" 	\
         -overwrite					
+
+    # extra parameter info only
+    set epi_vol = `3dinfo -nt "${epi}"`
+    set epi_sli = `3dinfo -nk "${epi}"`
+    set TRsec   = `3dinfo -tr "${epi}"`
+    echo "EPI has $epi_vol volumes, $epi_sli slices with TR = $TRsec"
 endif
 
-
-# ---- check dsets that are optional, to verify (if present)
-# unsaturated EPI image might be useful for high SMS accelrated dataset, e.g. HCP
-# the below is commmented (out 20231208, W.S)
-# these lists must have same length: input filenames and wdir
-# filenames, respectively
-# set all_dset = ( "${unsatepi}" "${epi_mask}" )
-# set all_wlab = ( unsatepi_00.nii.gz epi_mask )
-
-# if ( ${#all_dset} != ${#all_wlab} ) then
-    
-#    echo "** ERROR in script: all_set and all_wlab must have same len"
-#    goto BAD_EXIT
-# endif
-
-# finally go through list and verify+copy any that are present
-# foreach ii ( `seq 1 1 ${#all_dset}` )
-    # must keep :q here, to keep quotes, in case fname is empty
-#     set dset = "${all_dset[$ii]:q}"
-#     set wlab = "${all_wlab[$ii]:q}"
-#     if ( "${dset}" != "" ) then
-#         # verify dset is OK to read
-#         3dinfo "${dset}"  >& /dev/null
-#         if ( ${status} ) then
-#             echo "** ERROR: cannot read/open dset: ${dset}"
-#             goto BAD_EXIT
-#         endif
-# 
-        # # must have same grid as input EPI
-#         set same_grid = `3dinfo -same_grid "${epi}" "${dset}"`
-#         if ( "${same_grid}" != "1 1" ) then
-#             echo "** ERROR: grid mismatch between input EPI and: ${dset}"
-#             goto BAD_EXIT
-#         endif
-
-#         # at this point, copy to wdir
-#         3dcalc                                \
-#             -a "${dset}"                      \
-#             -expr 'a'                         \
-#             -prefix "${owdir}/${wlab}" 
-#     endif
-# end
-
 # ----- make automask, if one is not provided
-
 if ( "${epi_mask}" == "" ) then
     echo "++ No mask provided, will make one" |& tee -a $odir/${histfile}
     # remove skull (PT: could use 3dAutomask)
@@ -347,8 +319,9 @@ else if ( "$tfile" != "")  then
   cp $tfile ${owdir}/tshiftfile.1D
 endif
 
+
 # if pmu is given with an extension
-if ( $phycor == "PMU") then
+if ( $phycor == "PMU" ) then
     echo $physiofile $physiofile:r
     if ( -f $physiofile ) then
         set physiofile = $physiofile:r
@@ -356,7 +329,12 @@ if ( $phycor == "PMU") then
     cp ${physiofile}.* ${owdir}/
     set physiofilename = `basename $physiofile`
     set physiofile = ${owdir}/${physiofilename}
-
+else if ( $phycor == "PMUDCM" ) then
+    cp ${physiodcm} ${owdir}/
+    set physiodcm = `basename $physiodcm`
+    set physiodcmr = $physiodcm:r
+    set physiodcm = ${owdir}/${physiodcm}
+    echo $physiodcm $physiodcmr
 endif
 
 
@@ -365,7 +343,6 @@ endif
 
 # move to wdir to do work
 cd "${owdir}"
-
 
 # polynomial detrending matrix, will be used for RETROICOR or PESTICA
 3dDeconvolve                \
@@ -391,7 +368,88 @@ if ( $phycor == "PMU" ) then
     # read pmu data and saved it as RetroTS.PMU.slibase.1D
     # will be replaced with a python version.
     matlab -nodesktop -nosplash -r "addpath $MATLAB_PESTICA_DIR; addpath $MATLAB_AFNI_DIR; rw_pmu_siemens('epi_00+orig','$physiofile'); [SN RESP CARD] = run_RetroTS('epi_00+orig','card_raw_pmu.dat','resp_raw_pmu.dat','PMU'); exit;" 
-       
+else if ( $phycor == "PMUDCM" ) then
+    
+    fslpython ${PMUEXTRACTOR_DIR}/physioExtractor.py -v 1 -x -f ${physiodcm} \
+        `find "${PMUSTYLE_DIR}" -type f -iname "*.xsl"`
+    
+    fslpython ${PMUEXTRACTOR_DIR}/read_physioExtracted.py \
+        -card Style_PULS_${physiodcmr}.txt \
+        -resp Style_RESP_${physiodcmr}.txt \
+        -ext  Style_EXT1_${physiodcmr}.txt  \
+        -TR ${TRsec} -out pmudcm
+
+
+    # calc time disprepancy
+    set duration_epi = `echo "scale=2; ${epi_vol} * ${TRsec}" | bc`
+    set len = `wc -l < pmudcm_ext.txt`
+    set duration_pmu = `echo "scale=2; ${len} / 50" | bc`
+    set offset_pmu = `echo "scale=2; ${duration_epi} - ${duration_pmu}" | bc`
+
+    # 5 padding 
+    foreach tfile ( pmudcm_resp.txt pmudcm_card.txt )
+        1dtranspose "${tfile}"'[$]' > __rm1.1D
+        1dcat __rm1.1D "${tfile}"'{$}' "${tfile}"'{$}' "${tfile}"'{$}' "${tfile}"'{$}' "${tfile}"'{$}' > __rm2.1D
+        1dtranspose __rm2.1D > ${tfile}
+    end
+    rm -rf __rm*
+
+    # physio_cal.py
+    set physiocalpy = `which physio_calc.py`
+    fslpython ${physiocalpy} \
+        -resp_file pmudcm_resp.txt \
+        -freq 50 \
+        -dset_nt ${epi_vol} \
+        -dset_tr ${TRsec} \
+        -dset_nslice ${epi_sli} \
+        -dset_slice_times `cat tshiftfile.1D` \
+        -prefix myPhysio.resp \
+        -start_time ${offset_pmu} \
+        -out_dir retroicor
+        -rvt_off
+
+    fslpython ${physiocalpy} \
+        -card_file pmudcm_card.txt \
+        -freq 50 \
+        -dset_nt ${epi_vol} \
+        -dset_tr ${TRsec} \
+        -dset_nslice ${epi_sli} \
+        -dset_slice_times `cat tshiftfile.1D` \
+        -prefix myPhysio.card \
+        -start_time ${offset_pmu} \
+        -out_dir retroicor
+        -rvt_off
+
+    fslpython ${physiocalpy} \
+        -resp_file pmudcm_resp.txt \
+        -card_file pmudcm_card.txt \
+        -freq 50 \
+        -dset_nt ${epi_vol} \
+        -dset_tr ${TRsec} \
+        -dset_nslice ${epi_sli} \
+        -dset_slice_times `cat tshiftfile.1D` \
+        -prefix myPhysio \
+        -start_time ${offset_pmu} \
+        -out_dir retroicor
+        -rvt_off
+
+    fslpython ${physiocalpy} \
+        -resp_file pmudcm_resp.txt \
+        -card_file pmudcm_card.txt \
+        -freq 50 \
+        -dset_nt ${epi_vol} \
+        -dset_tr ${TRsec} \
+        -dset_nslice ${epi_sli} \
+        -dset_slice_times `cat tshiftfile.1D` \
+        -prefix myPhysio \
+        -start_time ${offset_pmu} \
+        -out_dir retroicor_rvt
+
+    rm -f RetroTS.$phycor.*slibase.1D
+    cp retroicor/myPhysio.card_slibase.1D   RetroTS.PMU.card.slibase.1D
+    cp retroicor/myPhysio.resp_slibase.1D   RetroTS.PMU.resp.slibase.1D
+    cp retroicor/myPhysio_slibase.1D        RetroTS.PMU.slibase.1D
+
 else
     echo "Preparing PESTICA " |& tee -a $odir/${histfile}
 
@@ -472,9 +530,15 @@ else  # PMU
     echo "Running RETROICOR (PMU) Stage 2: Regression or removal of the physiologic nuisances " |& tee -a $odir/${histfile}
 endif 
 
-set phys1d = RetroTS.$phycor.slibase.1D 
-set card1d = RetroTS.$phycor.card.slibase.1D 
-set resp1d = RetroTS.$phycor.resp.slibase.1D 
+if ( $phycor == "PESTICA" ) then
+    set phys1d = RetroTS.$phycor.slibase.1D 
+    set card1d = RetroTS.$phycor.card.slibase.1D 
+    set resp1d = RetroTS.$phycor.resp.slibase.1D 
+else
+    set phys1d = RetroTS.PMU.slibase.1D 
+    set card1d = RetroTS.PMU.card.slibase.1D 
+    set resp1d = RetroTS.PMU.resp.slibase.1D 
+endif
 
 # statistical
 # 1) polort deternding only - will be compared to full model
