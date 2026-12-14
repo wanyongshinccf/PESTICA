@@ -405,7 +405,7 @@ else if ( $phycor == "PMUDCM" ) then
         -dset_slice_times `cat tshiftfile.1D` \
         -prefix myPhysio.resp \
         -start_time ${offset_pmu} \
-        -out_dir retroicor
+        -out_dir retroicor \
         -rvt_off
 
     fslpython ${physiocalpy} \
@@ -417,12 +417,11 @@ else if ( $phycor == "PMUDCM" ) then
         -dset_slice_times `cat tshiftfile.1D` \
         -prefix myPhysio.card \
         -start_time ${offset_pmu} \
-        -out_dir retroicor
+        -out_dir retroicor \
         -rvt_off
 
     fslpython ${physiocalpy} \
         -resp_file pmudcm_resp.txt \
-        -card_file pmudcm_card.txt \
         -freq 50 \
         -dset_nt ${epi_vol} \
         -dset_tr ${TRsec} \
@@ -430,7 +429,7 @@ else if ( $phycor == "PMUDCM" ) then
         -dset_slice_times `cat tshiftfile.1D` \
         -prefix myPhysio \
         -start_time ${offset_pmu} \
-        -out_dir retroicor
+        -out_dir retroicor \
         -rvt_off
 
     fslpython ${physiocalpy} \
@@ -614,6 +613,8 @@ set npolort = `echo $ddims[2]`
 @ dof_full  = $tdim - $npolort - $nreg_full
 @ dof_card  = $tdim - $npolort - $nreg_card
 @ dof_resp  = $tdim - $npolort - $nreg_resp
+
+echo "F-test is running; $dof_resp $dof_card $dof_card "
 
 3dTstat -sos -prefix rss.polort     errts.polort+orig       -overwrite
 3dTstat -sos -prefix rss.cardonly   errts.cardonly+orig     -overwrite
